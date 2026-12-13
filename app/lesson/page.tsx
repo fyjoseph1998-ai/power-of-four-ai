@@ -2,8 +2,9 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 
-export default function LessonPage() {
+function LessonContent() {
   const searchParams = useSearchParams();
   const title = searchParams.get("title") || "Your Lesson";
   const number = Number(searchParams.get("number") || "1");
@@ -152,5 +153,12 @@ onClick={() => {
       >
 {number === 3 ? "Finish Course" : "Next Lesson"}      </button>
     </main>
+  );
+}
+export default function LessonPage() {
+  return (
+    <Suspense fallback={<p>Loading lesson...</p>}>
+      <LessonContent />
+    </Suspense>
   );
 }
