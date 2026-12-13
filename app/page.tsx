@@ -287,7 +287,7 @@ export default function Home() {
       <section className="content" id="inicio">
         <header className="topbar">
           <div>
-            <span className="eyebrow">LEARNING HUB</span>
+            <span className="eyebrow">POWER OF FOUR AI</span>
             <h1>{t.welcome}</h1>
             <p>{t.subtitle}</p>
           </div>
