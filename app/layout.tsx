@@ -3,9 +3,9 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Power of Four AI",
-  description: "Uma plataforma para aprender, praticar e crescer com Inteligência Artificial.",
+  description: "Learn, practice, build, and grow with Power of Four AI.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="pt-BR"><body>{children}</body></html>;
+  return <html lang="en"><body>{children}</body></html>;
 }
