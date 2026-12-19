@@ -5,6 +5,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { PublicSiteHeader } from "@/components/public-info-page";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -15,93 +16,88 @@ export default function LoginPage() {
 
   async function handleLogin(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     setMessage("");
 
-    const supabase = createClient();
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
+      if (error) {
+        setMessage(error.message);
+        return;
+      }
 
-    setLoading(false);
-
-    if (error) {
-      setMessage(error.message);
-      return;
+      setMessage("Login successful!");
+      router.push("/dashboard");
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Unexpected authentication error.";
+      setMessage(`Unable to sign in: ${detail}`);
+    } finally {
+      setLoading(false);
     }
-
-    setMessage("Login successful!");
-    router.push("/dashboard");
   }
 
   return (
-    <main style={{
-      minHeight: "100vh",
-      display: "grid",
-      placeItems: "center",
-      background: "#f4f7f5",
-      padding: "24px"
-    }}>
-      <div style={{
-        background: "white",
-        padding: "40px",
-        borderRadius: "16px",
-        width: "100%",
-        maxWidth: "420px"
-      }}>
-        <h1 style={{ color: "#174b38", textAlign: "center" }}>
-          Welcome Back!
-        </h1>
+    <main className="auth-page">
+      <PublicSiteHeader showAuthActions={false} />
+      <div className="auth-content">
+        <section className="auth-card" aria-labelledby="login-title">
+          <p className="auth-eyebrow">WELCOME BACK</p>
+          <h1 id="login-title">Sign in to Power of Four AI</h1>
+          <p className="auth-intro">Continue learning where you left off.</p>
 
-        <p style={{ textAlign: "center", color: "#666" }}>
-          Sign in to continue learning.
-        </p>
+          <form className="auth-form" onSubmit={handleLogin}>
+            <div className="auth-field">
+              <label htmlFor="login-email">Email address</label>
+              <input
+                id="login-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Enter your email"
+                required
+              />
+            </div>
 
-        <form onSubmit={handleLogin}>
-          <label>Email address</label>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="Enter your email"
-            required
-            style={{ width: "100%", padding: "12px", margin: "10px 0 20px" }}
-          />
+            <div className="auth-field">
+              <label htmlFor="login-password">Password</label>
+              <input
+                id="login-password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                required
+              />
+            </div>
 
-          <label>Password</label>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter your password"
-            required
-            style={{ width: "100%", padding: "12px", margin: "10px 0 20px" }}
-          />
+            <button className="auth-submit" type="submit" disabled={loading}>
+              {loading ? "Signing in..." : "Log In"}
+            </button>
+          </form>
 
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              width: "100%",
-              padding: "14px",
-              background: "#174b38",
-              color: "white",
-              border: "none",
-              borderRadius: "8px",
-              cursor: "pointer"
-            }}
-          >
-            {loading ? "Signing in..." : "Login"}
-          </button>
-        </form>
+          {message && (
+            <p className="auth-feedback" role="status" aria-live="polite">
+              {message}
+            </p>
+          )}
 
-        {message && <p>{message}</p>}
-
-        <p style={{ textAlign: "center", marginTop: "20px" }}>
-          Don't have an account? <Link href="/register">Create Account</Link>
-        </p>
+          <p className="auth-switch">
+            Don&apos;t have an account? <Link href="/register">Create Account</Link>
+          </p>
+          <Link className="auth-home-link" href="/">
+            Back to home
+          </Link>
+        </section>
       </div>
     </main>
   );

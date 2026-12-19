@@ -30,6 +30,16 @@ interface DashboardCategory extends CourseCategory {
   courses: DashboardCourse[];
 }
 
+function getStudentDisplayName(...candidates: unknown[]): string {
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const name = candidate.trim().replace(/\s+/g, " ");
+    if (name.length > 1) return name;
+  }
+
+  return "Student";
+}
+
 function CategoryIcon({ id }: { id: string }) {
   if (id === "english-communication") {
     return (
@@ -60,7 +70,7 @@ function CategoryIcon({ id }: { id: string }) {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const [studentName, setStudentName] = useState("Student");
+  const [studentName, setStudentName] = useState("");
   const [categories, setCategories] = useState<DashboardCategory[]>([]);
   const [overallProgress, setOverallProgress] = useState("—");
   const [completedLessons, setCompletedLessons] = useState("—");
@@ -69,6 +79,37 @@ export default function DashboardPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+
+  async function handleLogout() {
+    if (isLoggingOut) return;
+
+    setLogoutError("");
+    setIsLoggingOut(true);
+
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.signOut({ scope: "local" });
+
+      if (error) {
+        console.error("Unable to sign out the student.", error.message);
+        setLogoutError(`Unable to log out: ${error.message}`);
+        return;
+      }
+
+      router.replace("/");
+      router.refresh();
+    } catch (error) {
+      const detail =
+        error instanceof Error ? error.message : "Unexpected sign-out error.";
+      console.error("Unable to sign out the student.", error);
+      setLogoutError(`Unable to log out: ${detail}`);
+    } finally {
+      setIsLoggingOut(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -78,7 +119,7 @@ export default function DashboardPage() {
         const supabase = createClient();
         const { data, error } = await supabase.auth.getUser();
 
-        if (error) {
+        if (error && error.message !== "Auth session missing!") {
           console.error("Unable to load the signed-in student.", error.message);
           return;
         }
@@ -89,12 +130,6 @@ export default function DashboardPage() {
           return;
         }
 
-        const metadataName =
-          user.user_metadata?.full_name || user.email || "Student";
-        if (active) {
-          setStudentName(metadataName);
-        }
-
         const { data: profile, error: profileError } = await supabase
           .from("profiles")
           .select("full_name, role")
@@ -103,13 +138,27 @@ export default function DashboardPage() {
 
         if (profileError) {
           console.error("Unable to load the student's profile.", profileError.message);
+          if (active) {
+            setStudentName(
+              getStudentDisplayName(
+                user.user_metadata?.full_name,
+                user.user_metadata?.name,
+              ),
+            );
+          }
           return;
         }
 
-        if (active && profile?.full_name?.trim()) {
-          setStudentName(profile.full_name.trim());
+        if (active) {
+          setStudentName(
+            getStudentDisplayName(
+              profile?.full_name,
+              user.user_metadata?.full_name,
+              user.user_metadata?.name,
+            ),
+          );
+          setIsAdmin(profile?.role === "admin");
         }
-        if (active) setIsAdmin(profile?.role === "admin");
 
         const [
           { data: categoryRows, error: categoryError },
@@ -189,7 +238,7 @@ export default function DashboardPage() {
           setCoursesInProgress(String(activeCourses));
           setCatalogStatus(publishedCourses.length
             ? "Published courses and lesson progress are loaded from Supabase."
-            : "No courses are published yet. Draft content stays hidden until its translations, assessments, and media are complete.");
+            : "No courses are published yet. Draft content stays hidden until its translations, assessments, and lessons are complete.");
         }
       } catch (error) {
         console.error("Unable to load the signed-in student's name.", error);
@@ -221,13 +270,13 @@ export default function DashboardPage() {
         ]),
       ].some((value) => value.toLocaleLowerCase().includes(query))
     );
-  }, [searchQuery]);
+  }, [categories, searchQuery]);
 
   return (
     <main className="dashboard-page" id="top">
       <header className="dashboard-topbar">
         <div className="dashboard-header-inner">
-          <Link className="dashboard-brand" href="/" aria-label="Power of Four AI home">
+          <Link className="dashboard-brand" href="/dashboard#top" aria-label="Power of Four AI student dashboard">
             <svg className="dashboard-brand-mark" viewBox="0 0 40 40" aria-hidden="true">
               <ellipse cx="20" cy="20" rx="16" ry="7" />
               <ellipse cx="20" cy="20" rx="16" ry="7" transform="rotate(60 20 20)" />
@@ -241,19 +290,51 @@ export default function DashboardPage() {
           </Link>
 
           <nav className="dashboard-desktop-nav" aria-label="Main navigation">
-            <Link href="/">Home</Link>
-            <a href="#courses">My Courses</a>
-            <a href="#progress">Progress</a>
+            <Link href="/dashboard#top">Home</Link>
+            <Link href="/dashboard#courses">My Courses</Link>
+            <Link href="/progress">Progress</Link>
             {isAdmin && <Link href="/admin">Manage Courses</Link>}
-            <a href="#profile">Profile</a>
+            <Link href="/profile">Profile</Link>
           </nav>
 
-          <a className="dashboard-account" id="profile" href="#profile">
-            <span className="dashboard-account-name">{studentName}</span>
-            <span className="dashboard-avatar" aria-hidden="true">
-              {studentName.charAt(0).toUpperCase()}
-            </span>
-          </a>
+          <div className="dashboard-profile-menu" id="profile">
+            <button
+              className="dashboard-account"
+              type="button"
+              aria-label={studentName ? `Profile menu for ${studentName}` : "Open profile menu"}
+              aria-controls="dashboard-profile-dropdown"
+              aria-expanded={profileMenuOpen}
+              onClick={() => setProfileMenuOpen((open) => !open)}
+            >
+              <span className="dashboard-account-name">{studentName}</span>
+              <span className="dashboard-avatar" aria-hidden="true">
+                {studentName.charAt(0).toUpperCase()}
+              </span>
+            </button>
+            {profileMenuOpen && (
+              <div
+                className="dashboard-profile-dropdown"
+                id="dashboard-profile-dropdown"
+              >
+                <p className="dashboard-profile-menu-name">
+                  {studentName || "Student account"}
+                </p>
+                {logoutError && (
+                  <p className="dashboard-logout-error" role="alert">
+                    {logoutError}
+                  </p>
+                )}
+                <button
+                  className="dashboard-logout-button"
+                  type="button"
+                  disabled={isLoggingOut}
+                  onClick={handleLogout}
+                >
+                  {isLoggingOut ? "Logging out..." : "Log Out"}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -261,12 +342,12 @@ export default function DashboardPage() {
         <section className="dashboard-hero" aria-labelledby="welcome-heading">
           <div className="dashboard-hero-art">
             <Image
-              src="/ai-mentor.svg"
-              alt="A Black woman AI mentor with natural curls, glowing purple headphones, silver futuristic armor, and a laptop"
-              width={720}
-              height={560}
+              src="/images/power-of-four-classroom.png"
+              alt="Three fictional female instructors in a purple classroom"
+              width={1672}
+              height={941}
               priority
-              sizes="(max-width: 760px) 100vw, 55vw"
+              sizes="(max-width: 680px) 120vw, 90vw"
               className="dashboard-hero-image"
             />
           </div>
@@ -275,7 +356,7 @@ export default function DashboardPage() {
             <p className="dashboard-eyebrow">YOUR FUTURE STARTS HERE</p>
             <h1 id="welcome-heading">
               Welcome back,
-              <span>{studentName}!</span>
+              <span aria-live="polite">{studentName ? `${studentName}!` : ""}</span>
             </h1>
             <p className="dashboard-hero-description">
               Continue your learning journey and build the skills for your future.
@@ -429,22 +510,22 @@ export default function DashboardPage() {
       </div>
 
       <nav className="dashboard-mobile-nav" aria-label="Mobile navigation">
-        <Link href="#top" aria-current="page">
+        <Link href="/dashboard#top" aria-current="page">
           <span aria-hidden="true">⌂</span>
           Home
         </Link>
-        <a href="#courses">
+        <Link href="/dashboard#courses">
           <span aria-hidden="true">▤</span>
           My Courses
-        </a>
-        <a href="#progress">
+        </Link>
+        <Link href="/progress">
           <span aria-hidden="true">◈</span>
           Progress
-        </a>
-        <a href="#profile">
+        </Link>
+        <Link href="/profile">
           <span aria-hidden="true">○</span>
           Profile
-        </a>
+        </Link>
       </nav>
     </main>
   );

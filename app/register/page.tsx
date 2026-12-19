@@ -4,6 +4,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { PublicSiteHeader } from "@/components/public-info-page";
 
 export default function RegisterPage() {
   const [fullName, setFullName] = useState("");
@@ -14,118 +15,111 @@ export default function RegisterPage() {
 
   async function handleRegister(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loading) return;
     setMessage("");
     setLoading(true);
 
-    const supabase = createClient();
-
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: fullName,
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            full_name: fullName,
+          },
         },
-      },
-    });
+      });
 
-    setLoading(false);
+      if (error) {
+        setMessage(error.message);
+        return;
+      }
 
-    if (error) {
-      setMessage(error.message);
-      return;
+      setMessage(
+        "Your account was created. Please check your email if verification is required. Your access will be pending approval."
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Unexpected authentication error.";
+      setMessage(`Unable to create your account: ${detail}`);
+    } finally {
+      setLoading(false);
     }
-
-    setMessage(
-      "Your account was created. Please check your email if verification is required. Your access will be pending approval."
-    );
   }
 
   return (
-    <main style={{
-      minHeight: "100vh",
-      display: "grid",
-      placeItems: "center",
-      background: "#f4f7f5",
-      padding: "24px"
-    }}>
-      <div style={{
-        background: "white",
-        padding: "40px",
-        borderRadius: "16px",
-        width: "100%",
-        maxWidth: "440px",
-        boxShadow: "0 8px 30px #00000010"
-      }}>
-        <h1 style={{ color: "#174b38", textAlign: "center" }}>
-          Create Your Account
-        </h1>
-
-        <p style={{ textAlign: "center", color: "#666" }}>
-          Join Power of Four AI and start learning.
-        </p>
-
-        <form onSubmit={handleRegister}>
-          <label>Full name</label>
-          <input
-            type="text"
-            placeholder="Your full name"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            required
-            style={{ width: "100%", padding: "12px", margin: "10px 0 20px" }}
-          />
-
-          <label>Email address</label>
-          <input
-            type="email"
-            placeholder="Your email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            style={{ width: "100%", padding: "12px", margin: "10px 0 20px" }}
-          />
-
-          <label>Password</label>
-          <input
-            type="password"
-            placeholder="Create a password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            minLength={8}
-            required
-            style={{ width: "100%", padding: "12px", margin: "10px 0 20px" }}
-          />
-
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              width: "100%",
-              padding: "14px",
-              background: "#174b38",
-              color: "white",
-              border: "none",
-              borderRadius: "8px",
-              cursor: "pointer"
-            }}
-          >
-            {loading ? "Creating account..." : "Create Account"}
-          </button>
-        </form>
-
-        {message && (
-          <p style={{ marginTop: "20px", color: "#174b38" }}>
-            {message}
+    <main className="auth-page">
+      <PublicSiteHeader showAuthActions={false} />
+      <div className="auth-content">
+        <section className="auth-card" aria-labelledby="register-title">
+          <p className="auth-eyebrow">CREATE YOUR ACCOUNT</p>
+          <h1 id="register-title">Join Power of Four AI</h1>
+          <p className="auth-intro">
+            Create an account to begin your learning journey.
           </p>
-        )}
 
-        <p style={{ textAlign: "center", marginTop: "24px" }}>
-          Already have an account?{" "}
-          <Link href="/login" style={{ color: "#174b38" }}>
-            Login
+          <form className="auth-form" onSubmit={handleRegister}>
+            <div className="auth-field">
+              <label htmlFor="register-name">Full name</label>
+              <input
+                id="register-name"
+                name="fullName"
+                type="text"
+                autoComplete="name"
+                placeholder="Your full name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="auth-field">
+              <label htmlFor="register-email">Email address</label>
+              <input
+                id="register-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                placeholder="Your email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="auth-field">
+              <label htmlFor="register-password">Password</label>
+              <input
+                id="register-password"
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Create a password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                minLength={8}
+                required
+              />
+            </div>
+
+            <button className="auth-submit" type="submit" disabled={loading}>
+              {loading ? "Creating account..." : "Create Account"}
+            </button>
+          </form>
+
+          {message && (
+            <p className="auth-feedback" role="status" aria-live="polite">
+              {message}
+            </p>
+          )}
+
+          <p className="auth-switch">
+            Already have an account? <Link href="/login">Log In</Link>
+          </p>
+          <Link className="auth-home-link" href="/">
+            Back to home
           </Link>
-        </p>
+        </section>
       </div>
     </main>
   );

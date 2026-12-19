@@ -15,15 +15,19 @@ import {
   LessonSection,
   supportedLanguages,
 } from "@/lib/learning/types";
+import { parseYouTubeUrl } from "@/lib/learning/youtube";
 
 type AdminLessonSection = LessonSection;
 interface AdminCertificateRequest {
   id: string;
-  student_id: string;
+  student_id: string | null;
   course_id: string;
   status: string;
   requested_at: string;
   certificate_storage_path: string | null;
+  issued_payment_id: string | null;
+  latest_payment_id: string | null;
+  latest_payment_status: string | null;
 }
 
 const emptyCourse = {
@@ -31,6 +35,7 @@ const emptyCourse = {
   slug: "",
   title: "",
   description: "",
+  certificate_completion_percent: 100,
   is_published: false,
 };
 
@@ -129,6 +134,10 @@ export default function AdminPage() {
       setErrorMessage("");
       const supabase = createClient();
       const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError?.name === "AuthSessionMissingError") {
+        router.replace("/login");
+        return;
+      }
       if (authError) {
         if (active) {
           setErrorMessage(`Sign-in could not be verified: ${authError.message}`);
@@ -169,16 +178,18 @@ export default function AdminPage() {
         { data: sectionRows, error: sectionError },
         { data: assessmentRows, error: assessmentError },
         { data: requestRows, error: requestError },
+        { data: paymentRows, error: paymentError },
       ] = await Promise.all([
         supabase.from("course_categories").select("id, slug, name, description, sort_order").order("sort_order"),
-        supabase.from("courses").select("id, category_id, slug, title, description, is_published, sort_order").order("sort_order"),
+        supabase.from("courses").select("id, category_id, slug, title, description, is_published, certificate_completion_percent, content_reviewed_at, content_reviewed_by, sort_order").order("sort_order"),
         supabase.from("modules").select("id, course_id, slug, title, description, is_published, sort_order").order("sort_order"),
         supabase.from("lessons").select("id, module_id, slug, title, summary, is_published, sort_order").order("sort_order"),
         supabase.from("lesson_sections").select("id, lesson_id, section_type, title, content, sort_order").order("sort_order"),
         supabase.from("assessments").select("id, assessment_type, lesson_id, section_id, module_id, course_id, title, expected_question_count, pass_percent, is_published"),
-        supabase.from("certificate_requests").select("id, student_id, course_id, status, requested_at, certificate_storage_path").order("requested_at", { ascending: false }),
+        supabase.from("certificate_requests").select("id, student_id, course_id, status, requested_at, certificate_storage_path, issued_payment_id").order("requested_at", { ascending: false }),
+        supabase.from("certificate_payments").select("id, request_id, status, attempt_number"),
       ]);
-      const dataError = categoryError || courseError || moduleError || lessonError || sectionError || assessmentError || requestError;
+      const dataError = categoryError || courseError || moduleError || lessonError || sectionError || assessmentError || requestError || paymentError;
       if (dataError) {
         if (active) {
           setErrorMessage(
@@ -196,7 +207,21 @@ export default function AdminPage() {
         setLessons((lessonRows || []) as Lesson[]);
         setSections((sectionRows || []) as AdminLessonSection[]);
         setAssessments((assessmentRows || []) as Assessment[]);
-        setCertificateRequests((requestRows || []) as AdminCertificateRequest[]);
+        const latestPayments = new Map<string, { id: string; status: string; attempt_number: number }>();
+        for (const payment of paymentRows || []) {
+          const current = latestPayments.get(payment.request_id);
+          if (!current || payment.attempt_number > current.attempt_number) {
+            latestPayments.set(payment.request_id, payment);
+          }
+        }
+        setCertificateRequests((requestRows || []).map((request) => {
+          const latestPayment = latestPayments.get(request.id);
+          return {
+            ...request,
+            latest_payment_id: latestPayment?.id || null,
+            latest_payment_status: latestPayment?.status || null,
+          };
+        }) as AdminCertificateRequest[]);
         setLoading(false);
       }
     }
@@ -214,6 +239,7 @@ export default function AdminPage() {
         slug: course.slug,
         title: course.title,
         description: course.description,
+        certificate_completion_percent: course.certificate_completion_percent || 100,
         is_published: course.is_published,
       });
     } else {
@@ -373,6 +399,29 @@ export default function AdminPage() {
       ? await supabase.from("courses").update(payload).eq("id", selectedCourseId)
       : await supabase.from("courses").insert(payload);
     report(error, selectedCourseId ? "Course saved." : "Course created as a draft.");
+    setWorking(false);
+  }
+
+  async function reviewCourseContent() {
+    if (!selectedCourseId) return;
+    setWorking(true);
+    const supabase = createClient();
+    const { error } = await supabase.rpc("review_course_content", {
+      p_course_id: selectedCourseId,
+    });
+    report(error, "Course content reviewed. Any later course-content edit clears this review.");
+    setWorking(false);
+  }
+
+  async function setCoursePublished(isPublished: boolean) {
+    if (!selectedCourseId) return;
+    setWorking(true);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("courses")
+      .update({ is_published: isPublished })
+      .eq("id", selectedCourseId);
+    report(error, isPublished ? "Course published." : "Course unpublished.");
     setWorking(false);
   }
 
@@ -626,17 +675,33 @@ export default function AdminPage() {
       setErrorMessage("External media URLs must use HTTPS.");
       return;
     }
+    let externalUrl: string | null = mediaUrl.trim() || null;
+    if (!mediaFile && externalUrl) {
+      const youtubeUrl = parseYouTubeUrl(externalUrl);
+      if (youtubeUrl.kind === "invalid") {
+        setErrorMessage("Enter a valid HTTPS YouTube watch, youtu.be, or embed URL with an 11-character video ID.");
+        setSuccessMessage("");
+        return;
+      }
+      if (youtubeUrl.kind === "valid") {
+        if (mediaKind !== "video") {
+          setErrorMessage("YouTube links can only be used for video. Add audio narration and subtitles as separate assets.");
+          setSuccessMessage("");
+          return;
+        }
+        externalUrl = youtubeUrl.embedUrl;
+      }
+    }
     setWorking(true);
     setErrorMessage("");
     const supabase = createClient();
     let sourceKind: "storage" | "external" = "external";
-    let externalUrl: string | null = mediaUrl.trim() || null;
     let storagePath: string | null = null;
     if (mediaFile) {
       const extension = mediaFile.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "bin";
       storagePath = `${selectedLessonId}/${language}/${mediaKind}/${crypto.randomUUID()}.${extension}`;
       const { error: uploadError } = await supabase.storage
-        .from("lesson-media")
+        .from("course-materials")
         .upload(storagePath, mediaFile, { upsert: false, contentType: mediaFile.type || undefined });
       if (uploadError) {
         setErrorMessage(`Media upload failed: ${uploadError.message}`);
@@ -653,7 +718,7 @@ export default function AdminPage() {
       language_code: language,
       source_kind: sourceKind,
       external_url: externalUrl,
-      storage_bucket_id: sourceKind === "storage" ? "lesson-media" : null,
+      storage_bucket_id: sourceKind === "storage" ? "course-materials" : null,
       storage_path: storagePath,
       is_published: mediaPublished,
     }, { onConflict: "lesson_id,media_kind,language_code" });
@@ -845,9 +910,35 @@ export default function AdminPage() {
                 <label>Course title<input required value={courseForm.title} onChange={(event) => setCourseForm({ ...courseForm, title: event.target.value })} /></label>
                 <label>Slug<input value={courseForm.slug} onChange={(event) => setCourseForm({ ...courseForm, slug: event.target.value })} placeholder={slugify(courseForm.title) || "generated-from-title"} /></label>
                 <label>Description<textarea required rows={3} value={courseForm.description} onChange={(event) => setCourseForm({ ...courseForm, description: event.target.value })} /></label>
-                <label className="admin-checkbox"><input type="checkbox" checked={courseForm.is_published} onChange={(event) => setCourseForm({ ...courseForm, is_published: event.target.checked })} /> Publish only after all languages, assessments, and media are complete</label>
+                <label>Certificate lesson-completion requirement (%)
+                  <input type="number" min="1" max="100" required value={courseForm.certificate_completion_percent} onChange={(event) => setCourseForm({ ...courseForm, certificate_completion_percent: Number(event.target.value) })} />
+                </label>
                 <button className="learning-primary-button" disabled={working}>{selectedCourseId ? "Save course" : "Create draft course"}</button>
               </form>
+
+              {selectedCourseId && (() => {
+                const selectedCourse = courses.find((item) => item.id === selectedCourseId);
+                if (!selectedCourse) return null;
+                const hasCurrentReview = Boolean(
+                  selectedCourse.content_reviewed_at && selectedCourse.content_reviewed_by
+                );
+                return (
+                  <div className="admin-publication-control">
+                    <h3>Review and publication</h3>
+                    <p>
+                      {selectedCourse.content_reviewed_at && selectedCourse.content_reviewed_by
+                        ? `Reviewed ${new Date(selectedCourse.content_reviewed_at).toLocaleString()}. Content edits clear this review.`
+                        : "Not reviewed. Review the complete course before publishing."}
+                    </p>
+                    <button type="button" className="learning-secondary-button" onClick={() => void reviewCourseContent()} disabled={working || selectedCourse.is_published}>
+                      Mark course reviewed
+                    </button>
+                    <button type="button" className="learning-primary-button" onClick={() => void setCoursePublished(!selectedCourse.is_published)} disabled={working || (!selectedCourse.is_published && !hasCurrentReview)}>
+                      {selectedCourse.is_published ? "Unpublish course" : "Publish reviewed course"}
+                    </button>
+                  </div>
+                );
+              })()}
 
               {selectedCourseId && (
                 <form className="admin-form" onSubmit={saveModule}>
@@ -889,7 +980,7 @@ export default function AdminPage() {
               )}
             </div>
           </div>
-          <p className="admin-hint">An unpublished course is hidden from students. The migration’s publish guard checks translations, question keys, and real media references before allowing publication.</p>
+          <p className="admin-hint">An unpublished course is hidden from students. Publishing requires an administrator review, complete translations, assessments, and lessons. Video, audio, and subtitle assets are optional for publication. Any course-content edit clears the review.</p>
         </section>
 
         <section className="admin-card" id="assessments">
@@ -1050,6 +1141,7 @@ export default function AdminPage() {
             </label>
             <label>Upload file<input type="file" accept={mediaKind === "video" ? "video/*" : mediaKind === "audio" ? "audio/*" : ".vtt,text/vtt"} onChange={(event) => setMediaFile(event.target.files?.[0] || null)} /></label>
             <label>Or HTTPS media URL<input type="url" inputMode="url" value={mediaUrl} onChange={(event) => setMediaUrl(event.target.value)} placeholder="https://…" /></label>
+            {mediaKind === "video" && <p className="admin-hint">YouTube watch, youtu.be, and embed URLs are saved as privacy-enhanced embeds. Direct HTTPS video URLs are also supported.</p>}
             <label className="admin-checkbox"><input type="checkbox" checked={mediaPublished} onChange={(event) => setMediaPublished(event.target.checked)} /> Publish this asset after review</label>
             <button className="learning-primary-button" disabled={working || !selectedLessonId}>{working ? "Saving…" : "Upload and save media"}</button>
           </form>
@@ -1068,13 +1160,21 @@ export default function AdminPage() {
                       <button type="button" className="admin-delete-button" onClick={() => void reviewCertificate(request.id, "rejected")} disabled={working}>Reject</button>
                     </div>
                   )}
-                  {request.status === "approved" && !request.certificate_storage_path && (
+                  {request.status === "approved"
+                    && request.latest_payment_status === "paid"
+                    && request.latest_payment_id !== request.issued_payment_id && (
                     <div className="admin-issue-certificate">
                       <label>Certificate PDF<input type="file" accept="application/pdf,.pdf" onChange={(event) => setCertificateFiles((current) => ({ ...current, [request.id]: event.target.files?.[0] }))} /></label>
-                      <button type="button" className="learning-primary-button" onClick={() => void issueCertificate(request.id)} disabled={working}>Upload and issue certificate</button>
+                      <button type="button" className="learning-primary-button" onClick={() => void issueCertificate(request.id)} disabled={working}>{request.certificate_storage_path ? "Upload and reissue certificate" : "Upload and issue certificate"}</button>
                     </div>
                   )}
-                  {request.certificate_storage_path && <span className="admin-count">Issued</span>}
+                  {request.certificate_storage_path && (
+                    <span className="admin-count">
+                      {request.issued_payment_id === request.latest_payment_id && request.latest_payment_status === "paid"
+                        ? "Issued"
+                        : "Previously issued"}
+                    </span>
+                  )}
                 </article>
               ))}
             </div>

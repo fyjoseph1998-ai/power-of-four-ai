@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { parseYouTubeUrl } from "@/lib/learning/youtube";
 import AiAssistant from "@/components/ai-assistant";
 import {
   Assessment,
@@ -36,20 +37,11 @@ interface AnswerFeedback {
   feedback: string;
 }
 
-function getVideoEmbedUrl(rawUrl: string) {
+function getVimeoEmbedUrl(rawUrl: string) {
   try {
     const url = new URL(rawUrl);
     if (url.protocol !== "https:") return null;
     const host = url.hostname.toLowerCase();
-    const youtubeId =
-      host === "youtu.be"
-        ? url.pathname.split("/").filter(Boolean)[0]
-        : ["youtube.com", "www.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"].includes(host)
-          ? url.searchParams.get("v") || url.pathname.match(/^\/embed\/([^/]+)/)?.[1]
-          : null;
-    if (youtubeId && /^[a-zA-Z0-9_-]{6,20}$/.test(youtubeId)) {
-      return `https://www.youtube-nocookie.com/embed/${youtubeId}`;
-    }
     if (host === "vimeo.com" || host === "www.vimeo.com") {
       const vimeoId = url.pathname.match(/^\/(\d+)\/?$/)?.[1];
       if (vimeoId) return `https://player.vimeo.com/video/${vimeoId}`;
@@ -338,6 +330,7 @@ function LessonContent() {
   const [savingComplete, setSavingComplete] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [completeMessage, setCompleteMessage] = useState("");
+  const [youtubeEmbedErrorUrl, setYoutubeEmbedErrorUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -569,7 +562,14 @@ function LessonContent() {
   const nextLesson = details && currentSiblingIndex >= 0
     ? details.siblings[currentSiblingIndex + 1]
     : undefined;
-  const videoEmbedUrl = mediaUrls.video ? getVideoEmbedUrl(mediaUrls.video) : null;
+  const youtubeUrl = mediaUrls.video ? parseYouTubeUrl(mediaUrls.video) : null;
+  const youtubeVideo = youtubeUrl?.kind === "valid" ? youtubeUrl : null;
+  const invalidYoutubeUrl = youtubeUrl?.kind === "invalid";
+  const videoEmbedUrl = youtubeVideo?.embedUrl
+    || (mediaUrls.video ? getVimeoEmbedUrl(mediaUrls.video) : null);
+  const youtubeEmbedFailed = Boolean(
+    youtubeVideo && youtubeEmbedErrorUrl === mediaUrls.video
+  );
 
   async function markComplete() {
     if (!details) return;
@@ -660,15 +660,31 @@ function LessonContent() {
             </section>
 
             <section className="lesson-media-card" aria-label="Lesson video and narration">
-              {videoEmbedUrl ? (
-                <iframe
-                  className="lesson-video"
-                  src={videoEmbedUrl}
-                  title={`Video lesson: ${details.translation?.title || details.lesson.title}`}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
-                  referrerPolicy="strict-origin-when-cross-origin"
-                />
+              {invalidYoutubeUrl ? (
+                <div className="lesson-media-placeholder" role="alert">
+                  <strong>YouTube video unavailable</strong>
+                  <small>This lesson has an invalid or unsupported YouTube link. Ask an administrator to replace it with a valid watch, youtu.be, or embed URL.</small>
+                </div>
+              ) : videoEmbedUrl ? (
+                <>
+                  <iframe
+                    className="lesson-video"
+                    src={videoEmbedUrl}
+                    title={`Video lesson: ${details.translation?.title || details.lesson.title}`}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    onError={youtubeVideo ? () => setYoutubeEmbedErrorUrl(mediaUrls.video || null) : undefined}
+                  />
+                  {youtubeVideo && (
+                    <p className={`lesson-media-note lesson-youtube-help${youtubeEmbedFailed ? " is-error" : ""}`} role={youtubeEmbedFailed ? "alert" : undefined}>
+                      {youtubeEmbedFailed
+                        ? "The embedded video could not be loaded. It may be unavailable or embedding may be disabled."
+                        : "If YouTube reports that this video is unavailable or embedding is disabled, open it on YouTube or ask an administrator for another video."}{" "}
+                      <a href={youtubeVideo.watchUrl} target="_blank" rel="noopener noreferrer">Open on YouTube</a>
+                    </p>
+                  )}
+                </>
               ) : mediaUrls.video ? (
                 <video className="lesson-video" controls playsInline preload="metadata">
                   <source src={mediaUrls.video} />

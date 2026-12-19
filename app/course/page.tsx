@@ -23,6 +23,7 @@ interface CourseCertificateRequest {
   id: string;
   status: string;
   certificate_storage_path: string | null;
+  issued_payment_id?: string | null;
 }
 
 function CourseContent() {
@@ -70,7 +71,7 @@ function CourseContent() {
 
       const { data: courseData, error: courseError } = await supabase
         .from("courses")
-        .select("id, category_id, slug, title, description, is_published")
+        .select("id, category_id, slug, title, description, is_published, certificate_completion_percent")
         .eq("slug", slug)
         .eq("is_published", true)
         .maybeSingle();
@@ -209,7 +210,7 @@ function CourseContent() {
             : Promise.resolve({ data: null, error: null }),
           supabase
             .from("certificate_requests")
-            .select("id, status, certificate_storage_path")
+            .select("id, status, certificate_storage_path, issued_payment_id")
             .eq("course_id", typedCourse.id)
             .maybeSingle(),
         ]);
@@ -258,7 +259,23 @@ function CourseContent() {
       });
       const certificate = certificateRow as CourseCertificateRequest | null;
       let signedCertificateUrl = "";
-      if (certificate?.certificate_storage_path && certificate.status === "approved") {
+      let issuedPaymentIsPaid = false;
+      if (certificate?.issued_payment_id) {
+        const { data: issuedPayment, error: paymentError } = await supabase
+          .from("certificate_payments")
+          .select("status")
+          .eq("id", certificate.issued_payment_id)
+          .maybeSingle();
+        if (paymentError) {
+          if (active) {
+            setErrorMessage(`Certificate payment status could not be checked: ${paymentError.message}`);
+            setLoading(false);
+          }
+          return;
+        }
+        issuedPaymentIsPaid = issuedPayment?.status === "paid";
+      }
+      if (certificate?.certificate_storage_path && certificate.status === "approved" && issuedPaymentIsPaid) {
         const { data: signedFile, error: signedFileError } = await supabase.storage
           .from("certificate-files")
           .createSignedUrl(certificate.certificate_storage_path, 60 * 5);
@@ -301,11 +318,12 @@ function CourseContent() {
   const courseProgress = useMemo(() => {
     const lessons = modules.flatMap((item) => item.lessons);
     const completed = lessons.filter((item) => item.progress?.completed_at).length;
-    return lessons.length ? Math.round((completed / lessons.length) * 100) : 0;
+    return lessons.length ? Math.floor((completed / lessons.length) * 100) : 0;
   }, [modules]);
+  const certificateCompletionRequirement = course?.certificate_completion_percent ?? 100;
 
   async function requestCertificate() {
-    if (!course || !finalExam || !finalExamPassed || courseProgress < 100) return;
+    if (!course || !finalExam || !finalExamPassed || courseProgress < certificateCompletionRequirement) return;
     setRequestingCertificate(true);
     setCertificateMessage("");
     const supabase = createClient();
@@ -438,18 +456,21 @@ function CourseContent() {
                   <p>Your payment has been recorded. The request is waiting for administrator approval.</p>
                 ) : certificateRequest?.status === "approved" ? (
                   <p>Your request is approved. The certificate file has not been issued yet.</p>
-                ) : finalExamPassed && courseProgress === 100 && (!certificateRequest || certificateRequest.status === "rejected") ? (
+                ) : finalExamPassed && courseProgress >= certificateCompletionRequirement && (!certificateRequest || ["rejected", "refunded"].includes(certificateRequest.status)) ? (
                   <button type="button" className="learning-primary-button" onClick={() => void requestCertificate()} disabled={requestingCertificate}>
                     {requestingCertificate ? "Saving request…" : "Request certificate · $20 USD"}
                   </button>
                 ) : (
-                  <p>Pass the final exam and complete all course lessons to request a certificate. Payment and administrator approval are also required.</p>
+                  <p>Pass the final exam and complete at least {certificateCompletionRequirement}% of course lessons to request a certificate. Payment and administrator approval are also required.</p>
                 )}
                 {certificateRequest?.status === "awaiting_payment" && (
                   <p>The $20 USD fee is pending. Secure payment checkout is not connected yet.</p>
                 )}
                 {certificateRequest?.status === "rejected" && (
                   <p>The previous request was rejected. Contact an administrator before requesting again.</p>
+                )}
+                {certificateRequest?.status === "refunded" && (
+                  <p>The payment was refunded. You may submit a new request; any previously issued file remains unavailable until a new payment is approved and the certificate is reissued.</p>
                 )}
                 {certificateMessage && <p className="learning-error" role="status">{certificateMessage}</p>}
               </section>

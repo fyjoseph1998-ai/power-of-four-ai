@@ -23,6 +23,9 @@ export interface Course {
   title: string;
   description: string;
   is_published: boolean;
+  certificate_completion_percent?: number;
+  content_reviewed_at?: string | null;
+  content_reviewed_by?: string | null;
   sort_order?: number;
 }
 
